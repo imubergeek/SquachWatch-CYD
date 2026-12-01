@@ -326,6 +326,14 @@ namespace Settings {
     void       togglePrivacyMode();
     bool       quietTrackers();
     void       toggleQuietTrackers();
+    // GPS (the GPS builds' WARDRIVE page): off, the module is not read at
+    // all -- no position, no clock from it, no GPS QUIET window. On by default.
+    bool       gpsOn();
+    void       setGpsOn(bool on);
+    // Set the first time a GPS is heard on this board (the GPS builds), so
+    // the SYSTEM page's GPS row shows -- and stays, when the switch silences it.
+    bool       gpsSeen();
+    void       setGpsSeen();
     // Set the first time this watch's GPS answers: it is an S3 Plus, whose
     // bigger cell takes a faster charge. Never cleared by a GPS that is
     // merely switched off.

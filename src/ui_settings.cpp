@@ -275,6 +275,9 @@ static const SettingsRow SYSTEM_ROWS[] = {
 #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WS_C5_35) || defined(MEOWKIT)
     SettingsRow::BOARD_BATTERY,
 #endif
+#if defined(CYD_GPS)
+    SettingsRow::GPS_POWER,   // shown once a GPS has been heard; see buildDisplayList()
+#endif
 #if SQUACH_LORA && defined(TDECK_PLUS)
     // The T-Deck's LoRa radio: the watch's two rows, on the page it has, and
     // its own LORA TX (it has a keyboard to type with).
@@ -565,6 +568,12 @@ static uint8_t buildDisplayList(DisplayItem* out) {
         if (r == SettingsRow::AURA && !Squachy::hasAura()) continue;
         // No battery to show, no lamp to switch.
         if (r == SettingsRow::LAVA_LAMP && !uiClearHasBattery()) continue;
+#if defined(CYD_GPS)
+        // A GPS build with no GPS on it has nothing to switch. Seen, not
+        // heard now: switched OFF, it is silent, and the row must stay to
+        // switch it back on.
+        if (r == SettingsRow::GPS_POWER && !Settings::gpsSeen()) continue;
+#endif
         // Not a secret, just impossible: a board without a second app slot or
         // a Bluetooth server has nothing to update into.
         if ((r == SettingsRow::UPDATE_FIRMWARE || r == SettingsRow::UPDATE_CHECK) && !OtaCore::available()) continue;
@@ -1573,9 +1582,15 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf, 
                 else             value = Gnss::status(millis(), valBuf, valBufN);
             }
 #else
-            value = Gnss::status(millis(), valBuf, valBufN);
+            // OFF on the SYSTEM page's GPS row: says so, rather than NO GPS.
+            value = Settings::gpsOn() ? Gnss::status(millis(), valBuf, valBufN) : "OFF";
 #endif
             break;
+#if defined(CYD_GPS)
+        case SettingsRow::GPS_POWER:
+            label = "GPS"; value = Settings::gpsOn() ? "ON" : "OFF";
+            break;
+#endif
         case SettingsRow::WD_COUNT:
             label = "THIS DRIVE";
             snprintf(valBuf, valBufN, "%lu WIFI  %lu BT",

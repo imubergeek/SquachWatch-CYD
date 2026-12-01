@@ -43,7 +43,8 @@ Every build, useful here:
 |---|---|
 | `GPS STATUS` | Sentences, satellites, fix, wardrive state and rows |
 | `GPS RAW` | The GPS module's own lines for 4 s |
-| `GPS FAKE lat lon` / `GPS OFF` | A bench fix (never written as a real row) / drop it |
+| `GPS FAKE lat lon` | A bench fix (never written as a real row) |
+| `GPS OFF` / `GPS ON` | Stop reading the GPS (and drop a bench fix) / read it again, as the GPS row |
 | `WARDRIVE ON` / `WARDRIVE OFF` | As the Settings row |
 | `EXT ON` / `EXT OFF` / `EXT ROT` | Cardputer EXT screen, and its rotation |
 | `SOUND n` | Plays sound id n |

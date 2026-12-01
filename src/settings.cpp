@@ -204,6 +204,8 @@ static uint8_t  s_bleIx        = BLE_LISTEN_DEFAULT;
 static uint8_t  s_idleCpuIx    = IDLE_CPU_DEFAULT;
 static bool     s_wakeOnAlert  = true;
 static bool     s_quietTrack   = true;
+static bool     s_gpsOn        = true;
+static bool     s_gpsSeen      = false;
 static bool     s_privacy      = false;
 static bool     s_sensing      = false;
 static uint8_t  s_sensePage    = 0;
@@ -322,6 +324,8 @@ uint16_t idleAfterSec()     { return IDLE_AFTER[s_idleAfterIx]; }
 uint16_t cpuMhz()           { return s_powerSaver ? CPU_MHZ[s_cpuIx] : 240; }
 bool     wakeOnAlert()      { return s_wakeOnAlert; }
 bool     quietTrackers()    { return s_quietTrack; }
+bool     gpsOn()            { return s_gpsOn; }
+bool     gpsSeen()          { return s_gpsSeen; }
 bool     privacyMode()      { return s_privacy; }
 bool     sensing()          { return s_sensing; }
 uint8_t  sensePage()        { return s_sensePage; }
@@ -429,6 +433,16 @@ void setSensePage(uint8_t p) {
     if (p == s_sensePage) return;
     s_sensePage = p;
     s_prefs.putUChar("sensePg", p);
+}
+void setGpsOn(bool on) {
+    if (on == s_gpsOn) return;
+    s_gpsOn = on;
+    s_prefs.putBool("gpsOn", on);
+}
+void setGpsSeen() {
+    if (s_gpsSeen) return;
+    s_gpsSeen = true;
+    s_prefs.putBool("gpsSeen", true);
 }
 void toggleQuietTrackers() {
     s_quietTrack = !s_quietTrack;
@@ -723,6 +737,8 @@ void load() {
     if (s_idleCpuIx > 2) s_idleCpuIx = IDLE_CPU_DEFAULT;
     s_wakeOnAlert  = s_prefs.getBool("pwrWake", true);
     s_quietTrack   = s_prefs.getBool("qTrack", true);
+    s_gpsOn        = s_prefs.getBool("gpsOn", true);
+    s_gpsSeen      = s_prefs.getBool("gpsSeen", false);
     s_privacy      = s_prefs.getBool("privacy", false);
     s_sensing      = s_prefs.getBool("sensing", false);
     s_sensePage    = s_prefs.getUChar("sensePg", 0);

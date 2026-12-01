@@ -813,10 +813,12 @@ void pollSerial() {
 #endif
         if (strcasecmp(line, "RADIO TEST") == 0) { g_consoleRadioTest = !g_consoleRadioTest; Serial.printf("[radio] bench test %s\n", g_consoleRadioTest ? "ON: cycling on the cable, screen or not" : "OFF"); continue; }
         if (strcasecmp(line, "PMU") == 0)    { g_consolePmu = true; continue; }
-        if (strcasecmp(line, "GPS") == 0)    { g_consoleGps = 1; continue; }
+        if (strcasecmp(line, "GPS") == 0 || strcasecmp(line, "GPS ON") == 0) { g_consoleGps = 1; continue; }
         if (strcasecmp(line, "GPS OFF") == 0) { g_consoleGps = 2; continue; }
         if (strcasecmp(line, "GPS STATUS") == 0) { g_consoleGps = 3; continue; }
         if (strcasecmp(line, "GPS RAW") == 0)    { g_consoleGps = 10; continue; }
+        if (strcasecmp(line, "GPS QUIET ON") == 0)  { g_consoleGps = 11; continue; }
+        if (strcasecmp(line, "GPS QUIET OFF") == 0) { g_consoleGps = 12; continue; }
         if (strncasecmp(line, "GPS FAKE ", 9) == 0) {
             // Decimal degrees, e.g. GPS FAKE 40.7128 -74.0060.
             const double la = atof(line + 9);

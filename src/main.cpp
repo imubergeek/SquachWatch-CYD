@@ -8172,8 +8172,7 @@ static int8_t         s_cydGpsPin = kGpsPins[0];
 #else
 static int8_t         s_cydGpsPin = CYD_GPS_RX;
 #endif
-static void cydGpsStart() {
-    Gnss::reset();
+static void cydGpsOpen() {
     // TX -1: the module's RX is not wired. The core fills in its default
     // pins only when both are negative, so TX stays unassigned here; the
     // default TX2 is GPIO17, the status light.
@@ -8188,7 +8187,32 @@ static void cydGpsStart() {
     CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, -1);
 #endif
     s_cydGpsBaudAt = millis();
+}
+static void cydGpsStart() {
+    Gnss::reset();
+    // GPS OFF (Settings, the WARDRIVE page): the module is left unread.
+    if (Settings::gpsOn()) cydGpsOpen();
+    else Serial.println("[gps] off in Settings: not reading the module");
     Wardrive::sdBegin();
+}
+// The GPS row and GPS ON / GPS OFF on the console. There is no power switch
+// for the module on these boards, so off is the firmware not listening: it
+// keeps searching on its own, and nothing here hears or uses what it finds.
+// Wardriving goes with it -- off with the GPS, and the GPS on with it.
+static void cydGpsSetOn(bool on) {
+    if (on == Settings::gpsOn()) return;
+    Settings::setGpsOn(on);
+    Gnss::reset();
+    if (on) {
+        cydGpsOpen();
+        Serial.println("[gps] on: reading the module");
+    } else {
+#if !defined(CYD_GPS_I2C)
+        CYD_GPS_SERIAL.end();
+#endif
+        if (Wardrive::enabled()) { Wardrive::setEnabled(false); Serial.println("[wardrive] off: it needs the GPS"); }
+        Serial.println("[gps] off: the module is not read, and nothing uses it");
+    }
 }
 static void cydGpsBaudTick(uint32_t now) {
 #if defined(CYD_GPS_I2C)
@@ -8370,13 +8394,27 @@ static void cydGpsLogTick(uint32_t now) {
 }
 #endif
 
+#if defined(CYD_GPS_QUIET)
+extern volatile bool g_gpsQuietOn;   // GPS QUIET, below loop()'s helpers
+#endif
 static void cydGpsTick(uint32_t now) {
     const uint8_t cmd = g_consoleGps;
     if (cmd) g_consoleGps = 0;
-    if (cmd == 2) { Gnss::reset(); Serial.println("[gps] reset: any bench fix is gone"); }
+    if (cmd == 1) {
+        if (Settings::gpsOn()) Serial.println("[gps] already on");
+        cydGpsSetOn(true);
+    }
+    else if (cmd == 2) {
+        // Off, as the GPS row: and any bench fix goes with it, as GPS OFF
+        // always did here.
+        cydGpsSetOn(false);
+        Gnss::reset();
+        Serial.println("[gps] off (GPS ON to read it again); any bench fix is gone");
+    }
     else if (cmd == 3) {
         const Gnss::Sky k = Gnss::sky();
         const Gnss::Fix& f = Gnss::fix();
+        if (!Settings::gpsOn()) Serial.println("[gps] OFF in Settings: the module is not being read");
 #if defined(CYD_GPS_I2C)
         Serial.printf("[gps] status: I2C 0x50, %lu reads, %lu with no answer; sentences %lu good, %lu bad; in view %u, heard %u, used %u; ",
                       (unsigned long)WsGps::cycles(), (unsigned long)WsGps::fails(),
@@ -8421,6 +8459,7 @@ static void cydGpsTick(uint32_t now) {
                       la, lo);
     }
     else if (cmd == 5) {
+        cydGpsSetOn(true);   // wardriving needs it
         Wardrive::setEnabled(true);
         Serial.println("[wardrive] ON: rows go to the SD card once the GPS has a real fix");
     }
@@ -8430,27 +8469,38 @@ static void cydGpsTick(uint32_t now) {
         Serial.printf("[wardrive] the WiGLE file is on the SD card: %s\n", *fn ? fn : "none yet");
     }
     else if (cmd == 10) { Gnss::echo(now + 4000); Serial.println("[gps] raw lines for 4 s:"); }
+#if defined(CYD_GPS_QUIET)
+    else if (cmd == 11 || cmd == 12) {
+        g_gpsQuietOn = cmd == 11;
+        Serial.printf("[gps] quiet %s\n", g_gpsQuietOn ? "ON: scanning rests while the GPS looks for a fix"
+                                                       : "OFF: scanning never rests for the GPS");
+    }
+#endif
     else if (cmd) Serial.println("[gps] not on this board");
 
     // A bench fix is held until a real one replaces it; refreshed here so it
     // does not go stale while the console test runs.
     if (Gnss::faked()) Gnss::fake(Gnss::fix().lat7, Gnss::fix().lon7, Clock::isSet() ? Clock::nowEpoch() : 0, now);
 
+    if (Settings::gpsOn()) {
 #if defined(CYD_GPS_I2C)
-    WsGps::tick([](char c, uint32_t at) {
-        s_cydGpsBytes++;
-        s_cydGpsRaw[s_cydGpsRawAt++ % sizeof s_cydGpsRaw] = c;
-        Gnss::feed(c, at);
-    }, now);
+        WsGps::tick([](char c, uint32_t at) {
+            s_cydGpsBytes++;
+            s_cydGpsRaw[s_cydGpsRawAt++ % sizeof s_cydGpsRaw] = c;
+            Gnss::feed(c, at);
+        }, now);
 #else
-    while (CYD_GPS_SERIAL.available()) {
-        const char c = (char)CYD_GPS_SERIAL.read();
-        s_cydGpsBytes++;
-        s_cydGpsRaw[s_cydGpsRawAt++ % sizeof s_cydGpsRaw] = c;
-        Gnss::feed(c, now);
-    }
+        while (CYD_GPS_SERIAL.available()) {
+            const char c = (char)CYD_GPS_SERIAL.read();
+            s_cydGpsBytes++;
+            s_cydGpsRaw[s_cydGpsRawAt++ % sizeof s_cydGpsRaw] = c;
+            Gnss::feed(c, now);
+        }
 #endif
-    cydGpsBaudTick(now);
+        cydGpsBaudTick(now);
+        // A real sentence: there is a GPS on this board, so SYSTEM gets its row.
+        if (Gnss::good() && !Settings::gpsSeen()) { Settings::setGpsSeen(); Serial.println("[gps] a GPS is fitted: GPS row on SYSTEM"); }
+    }
     Wardrive::sdTick(now, engine.sd().ready());
 #if defined(CARDPUTER_ADV)
     if (now > 10000) cydGpsLogTick(now);
@@ -8837,6 +8887,153 @@ static void terminalRestWait(uint32_t ms) {
     terminalRestSet(false);
 }
 
+#if defined(CYD_GPS) && defined(CYD_GPS_QUIET)
+// GPS QUIET: WiFi, Bluetooth and the screen rest while the GPS looks for a
+// fix. On the Freenove the module hangs off the UART port on short wires, a
+// few cm from the S3's antenna and the panel's SPI lines, and both drowned
+// it (2026-12-01, a GY-NEO6MV2): under open sky with the detector running it
+// heard 14 satellites at 22-30 dB-Hz and used none for 5+ minutes. With the
+// radios off (tools/gps-test) it fixed indoors; with the radios off and the
+// panel redrawn flat out, its two best satellites fell from 22-28 to 4-5 and
+// the fix went within seconds. Radios off alone, with SquachWatch's screen
+// running, did not fix in two minutes where the quiet test sketch did in one.
+// Decoding a satellite's orbit takes a cleaner signal than tracking one, so
+// the quiet is only needed until the fix: then everything comes back.
+//
+// So a window is a still card -- drawn once, redrawn every GPS_QUIET_DRAW_MS
+// -- with the radios rested, until a fix, a tap, or GPS_QUIET_MS. One that
+// ends with no fix (indoors, say) is not tried again for GPS_QUIET_GAP_MS,
+// doubled each time, up to GPS_QUIET_GAP_MAX_MS, so a GPS that cannot see the
+// sky costs a little, not a third of the time. A fix resets the gap; a fix
+// lost for GPS_QUIET_LOST_MS opens a window. It opens only on the main screen
+// after GPS_QUIET_IDLE_MS untouched (at boot, straight away), never over
+// something being used.
+//
+// It rests only a radio nobody else owns (DetectionEngine::restRadios), and
+// gives way: an update, a WiGLE upload or a raw scan ends it by taking the
+// radio, and CHARGE MODE's own rest is left alone. Console: GPS QUIET ON /
+// OFF (on at boot); commands typed during a window run once it ends.
+static const uint32_t GPS_QUIET_MS         = 2u * 60u * 1000u;
+static const uint32_t GPS_QUIET_LOST_MS    = 60u * 1000u;
+static const uint32_t GPS_QUIET_GAP_MS     = 5u * 60u * 1000u;
+static const uint32_t GPS_QUIET_GAP_MAX_MS = 40u * 60u * 1000u;
+static const uint32_t GPS_QUIET_IDLE_MS    = 20u * 1000u;
+static const uint32_t GPS_QUIET_DRAW_MS    = 10u * 1000u;
+volatile bool g_gpsQuietOn = true;
+static bool     s_gpsQuiet = false;          // a window this opened is in progress
+static uint32_t s_gpsQuietAt = 0;            // when it opened
+static uint32_t s_gpsQuietNextAt = 0;        // no window before this (0: any time)
+static uint32_t s_gpsQuietGap = GPS_QUIET_GAP_MS;
+static uint32_t s_gpsFixSeenAt = 0;          // the newest moment with a fresh real fix
+static uint32_t s_gpsQuietDrawnAt = 0;
+static bool     s_gpsQuietWasDown = false;
+
+static void gpsQuietDraw(uint32_t now) {
+    s_gpsQuietDrawnAt = now;
+#if !defined(FREENOVE_S3_35)
+    FramePush::busLock();                     // straight to the panel: not while a push is in flight
+#endif
+    const int w = tft.width(), h = tft.height();
+    PANEL.fillRect(0, 0, w, h, TFT_BLACK);
+    PANEL.setTextDatum(MC_DATUM);
+    PANEL.setTextColor(Theme::CYAN, TFT_BLACK);
+    PANEL.setTextSize(2);
+    PANEL.drawString("GPS FINDING", w / 2, h / 2 - 62);
+    PANEL.drawString("SATELLITES", w / 2, h / 2 - 42);
+    const uint32_t gone = now - s_gpsQuietAt;
+    const uint32_t left = gone < GPS_QUIET_MS ? (GPS_QUIET_MS - gone) / 1000 : 0;
+    char line[44];
+    PANEL.setTextColor(TFT_WHITE, TFT_BLACK);
+    snprintf(line, sizeof line, "%u heard, %u used", (unsigned)Gnss::sky().heard, (unsigned)Gnss::fix().used);
+    PANEL.drawString(line, w / 2, h / 2 - 8);
+    PANEL.setTextSize(1);
+    PANEL.setTextColor(Theme::blend(TFT_BLACK, TFT_WHITE, 170), TFT_BLACK);
+    PANEL.drawString("Scanning and the screen are paused:", w / 2, h / 2 + 18);
+    PANEL.drawString("they drown out the GPS nearby.", w / 2, h / 2 + 30);
+    snprintf(line, sizeof line, "Back on a fix, or in %lu s at most.", (unsigned long)left);
+    PANEL.drawString(line, w / 2, h / 2 + 44);
+    PANEL.setTextColor(Theme::GREEN, TFT_BLACK);
+    PANEL.setTextSize(2);
+    PANEL.drawString("TAP TO SKIP", w / 2, h / 2 + 74);
+    PANEL.setTextDatum(TL_DATUM);
+#if !defined(FREENOVE_S3_35)
+    FramePush::busUnlock();
+#endif
+    panelShow();
+}
+
+// failed: no fix (timed out or skipped), so the next try waits out the gap.
+static void gpsQuietEnd(uint32_t now, const char* why, bool failed) {
+    s_gpsQuiet = false;
+    if (failed) {
+        s_gpsQuietNextAt = now + s_gpsQuietGap;
+        Serial.printf("[gps] next quiet try in %lu min\n", (unsigned long)(s_gpsQuietGap / 60000));
+        s_gpsQuietGap = s_gpsQuietGap * 2 > GPS_QUIET_GAP_MAX_MS ? GPS_QUIET_GAP_MAX_MS : s_gpsQuietGap * 2;
+    }
+    if (engine.radiosResting() && !s_chargeMode) engine.wakeRadios();
+    Serial.printf("[gps] quiet over after %lu s (%s): scanning and screen back on\n",
+                  (unsigned long)((now - s_gpsQuietAt) / 1000), why);
+    lastTouch = now;
+    FramePush::invalidate();
+    enterClear();
+}
+
+static void cydGpsQuietTick(uint32_t now) {
+    static uint32_t lastAt = 0;
+    if (now - lastAt < 250) return;
+    lastAt = now;
+    const bool fixed = Gnss::fresh(now) && !Gnss::faked() && !Gnss::fromPhone();
+    if (fixed) { s_gpsFixSeenAt = now; s_gpsQuietGap = GPS_QUIET_GAP_MS; s_gpsQuietNextAt = 0; }
+    if (s_gpsQuiet) return;   // gpsQuietHoldTick() has it
+
+    if (!g_gpsQuietOn || !Settings::gpsOn() || fixed || s_chargeMode) return;
+    // Only with a GPS that is talking: a build with nothing on the pin never rests.
+    const uint32_t heard = Gnss::lastGoodMs();
+    if (!heard || now - heard > 5000) return;
+    if (s_gpsQuietNextAt && (int32_t)(now - s_gpsQuietNextAt) < 0) return;
+    // At boot, straight away; after a fix, once it has been gone a while.
+    if (s_gpsFixSeenAt && now - s_gpsFixSeenAt < GPS_QUIET_LOST_MS) return;
+    // Not over anything in use: the main screen, left alone a while.
+    if (state != AppState::CLEAR || (lastTouch && now - lastTouch < GPS_QUIET_IDLE_MS)) return;
+    if (OtaWifi::state() != OtaWifi::State::OFF) return;
+    if (engine.radiosResting() || !engine.restRadios(true)) return;
+    s_gpsQuiet = true;
+    s_gpsQuietAt = now;
+    s_gpsQuietWasDown = true;   // a finger already down is not a tap
+    Serial.printf("[gps] quiet: WiFi, Bluetooth and the screen resting up to %lu s so the GPS can find satellites\n",
+                  (unsigned long)(GPS_QUIET_MS / 1000));
+    gpsQuietDraw(now);
+}
+
+// The loop while a window is open, in place of everything else (as CHARGE
+// MODE's is): the GPS read, the card, and a tap to skip.
+static void gpsQuietHoldTick(uint32_t now) {
+    cydGpsTick(now);
+    const bool fixed = Gnss::fresh(now) && !Gnss::faked() && !Gnss::fromPhone();
+    // Something else took the radio (an update, an upload, a raw scan).
+    if (!engine.radiosResting()) { gpsQuietEnd(now, "the radio was wanted", false); return; }
+    if (fixed) {
+        s_gpsFixSeenAt = now; s_gpsQuietGap = GPS_QUIET_GAP_MS; s_gpsQuietNextAt = 0;
+        gpsQuietEnd(now, "fix", false);
+        return;
+    }
+    if (!g_gpsQuietOn || !Settings::gpsOn()) { gpsQuietEnd(now, "switched off", false); return; }
+    if (now - s_gpsQuietAt >= GPS_QUIET_MS) { gpsQuietEnd(now, "no fix", true); return; }
+    // A tap skips it, with the same debounce CHARGE MODE uses.
+    static uint32_t upAt = 0;
+    const bool down = pollTouch().valid;
+    if (!down && s_gpsQuietWasDown) upAt = now;
+    if (down && !s_gpsQuietWasDown && now - upAt > 150 && now - s_gpsQuietAt > 800) {
+        s_gpsQuietWasDown = true;
+        gpsQuietEnd(now, "skipped", true);
+        return;
+    }
+    s_gpsQuietWasDown = down;
+    if (now - s_gpsQuietDrawnAt >= GPS_QUIET_DRAW_MS) gpsQuietDraw(now);
+    delay(20);
+}
+#endif
+
 
 void loop() {
     // Cheap and unconditional: available() is a register read, and this
@@ -8876,6 +9073,9 @@ void loop() {
 #endif
     if (s_chargeWanted && !s_chargeMode) { s_chargeWanted = false; enterChargeMode(); }
     if (s_chargeMode) { chargeModeTick(millis()); return; }
+#endif
+#if defined(CYD_GPS) && defined(CYD_GPS_QUIET)
+    if (s_gpsQuiet) { gpsQuietHoldTick(millis()); return; }
 #endif
     uint32_t frameStartUs = micros();
     s_loopsSinceSay++;   // the real loop rate, pacing delays included; on the [frame] line
@@ -9207,6 +9407,9 @@ void loop() {
 #endif
 #if defined(CYD_GPS)
     cydGpsTick(millis());
+#if defined(CYD_GPS_QUIET)
+    cydGpsQuietTick(millis());
+#endif
 #endif
     Lora::tick(now);   // nothing outside a SQUACH_LORA build
 #if SQUACH_LORA
@@ -11623,6 +11826,16 @@ void loop() {
                         // The WARDRIVE page.
                         case SettingsRow::WARDRIVE_PAGE: uiSettingsOpenPage(SettingsPage::WARDRIVE); break;
                         case SettingsRow::WD_GPS: case SettingsRow::WD_COUNT: case SettingsRow::WD_KEPT: break;   // readings
+#if defined(CYD_GPS)
+                        case SettingsRow::GPS_POWER:
+                            // Through the console's path, as WARDRIVE is: GPS ON / GPS OFF.
+                            Theme::showToast(Settings::gpsOn() ? "GPS OFF" : "GPS ON",
+                                             Settings::gpsOn() ? (Wardrive::enabled() ? "Wardriving off with it" : "No position, no clock from it")
+                                                               : "Looking for satellites",
+                                             Theme::CYAN);
+                            g_consoleGps = Settings::gpsOn() ? 2 : 1;
+                            break;
+#endif
 #if SQW_WIGLE_UPLOAD
                         case SettingsRow::WD_UPLOAD:
                             if (WigleUp::busy()) { WigleUp::cancel(); Theme::showToast("UPLOAD", "Stopping", Theme::AMBER); }

@@ -133,7 +133,8 @@ To check the build with no module, open the serial console at 2,000,000 baud:
 - `GPS FAKE lat lon` sets a bench fix, for example `GPS FAKE -33.857 151.215`.
   The screens and the SD rows mark it FAKE, and it never sets the clock.
 - `GPS STATUS` prints the sentence counts, the satellites and the position.
-- `GPS OFF` clears the bench fix.
+- `GPS OFF` stops reading the GPS (as the GPS row on Settings > SYSTEM) and
+  clears the bench fix. `GPS ON` reads it again.
 
 Wardriving: switch on WARDRIVE in Settings, or type `WARDRIVE ON` on the
 console. With a real fix, the board writes every network and Bluetooth device
@@ -231,6 +232,20 @@ on the **UART** port (5V, GND, TXD, RXD, beside the card slot):
 The console is the USB, so UART0 is free. The firmware tries 115200, 9600 and
 38400 baud until a sentence parses. The **GPS** label in the top bar shows,
 in red, only while there is a fix.
+
+**GPS** on Settings > SYSTEM is a switch, there once the board has heard a GPS:
+a tap turns it OFF (the module is not read, so no position and no clock from
+it; wardriving goes off with it) and on again. Turning WARDRIVE on turns the
+GPS on too.
+
+The module sits a few centimetres from the board's antenna and the panel's
+wiring, and on short wires their noise drowns it. So until the GPS has a fix,
+the board pauses WiFi and Bluetooth scanning and holds the screen still,
+showing **GPS FINDING SATELLITES**, for two minutes at most (a tap skips it).
+It only does this from the main screen after 20 seconds untouched. Without a
+fix, the next try waits 5 minutes, then 10, up to 40. `GPS QUIET OFF` on the
+console switches this off. A module on a longer cable, or with an active
+antenna away from the board, fixes faster and holds the fix better.
 
 ## Marauder V8 (justcallmekoko) — `[env:marauder-v8]`
 
